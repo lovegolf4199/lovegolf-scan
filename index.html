@@ -284,30 +284,27 @@
         <span class="lbl">검색</span>
         <input type="text" id="invSearch" placeholder="예: T100, 온오프, 드라이버 등" autocomplete="off" />
       </label>
+      <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ink-soft);margin:-6px 0 14px;">
+        <input type="checkbox" id="invCodeOnly" style="width:16px;height:16px;" />
+        코드로만 검색 (기본은 제품명/분류/로프트/샤프트/색상으로 검색)
+      </label>
       <div id="invResults" class="empty">검색어를 입력하면 결과가 나와요</div>
 
-      <h3 class="sub-title">새 제품 등록 / 입고</h3>
-      <p class="panel-sub">이미 있는 코드면 정보가 갱신되고, 입고 수량은 기존 재고에 더해져요.</p>
+      <h3 class="sub-title">입고 (기존 코드)</h3>
+      <p class="panel-sub">재고관리(ItemManager)에 이미 있는 코드에 입고 수량을 더해요. 새 품목(코드)은 일계표에서 만들 수 없고, 재고관리 프로그램에서 먼저 등록해야 해요.</p>
       <label class="field">
         <span class="lbl">제품 코드</span>
         <div class="code-row">
-          <input type="text" id="prodCode" placeholder="숫자 코드" autocomplete="off" />
-          <button class="btn-ghost" id="prodAuto">🔢 자동발급</button>
+          <input type="text" id="prodCode" placeholder="바코드 코드" autocomplete="off" />
+          <button class="btn-scan" id="prodScanBtn">📷 스캔</button>
         </div>
       </label>
-      <label class="field"><span class="lbl">제품명</span><input type="text" id="prodName" placeholder="예: 온오프 LP-425 드라이버" /></label>
-      <label class="field"><span class="lbl">로프트/번호 <span class="opt">(선택)</span></span><input type="text" id="prodLoft" placeholder="예: 10.5도, 5W, 5H" /></label>
-      <label class="field"><span class="lbl">샤프트 <span class="opt">(선택)</span></span><input type="text" id="prodFlex" placeholder="예: A, L, S, R" /></label>
-      <label class="field"><span class="lbl">색상 <span class="opt">(선택)</span></span><input type="text" id="prodColor" placeholder="예: 퍼플" /></label>
+      <div id="prodProductCard"></div>
       <label class="field">
-        <span class="lbl">분류</span>
-        <select id="prodCategory"><option value="클럽">클럽</option><option value="그립">그립</option><option value="커버">커버</option><option value="기타용품">기타용품</option></select>
+        <span class="lbl">입고 수량</span>
+        <input type="number" id="prodStockAdd" placeholder="예: 10" inputmode="numeric" />
       </label>
-      <label class="field">
-        <span class="lbl">입고 수량 <span class="opt">(선택, 기존 재고에 더해짐)</span></span>
-        <input type="number" id="prodStockAdd" placeholder="비워두면 0" inputmode="numeric" />
-      </label>
-      <button class="btn-primary" id="prodSubmit">제품 저장</button>
+      <button class="btn-primary" id="prodSubmit">입고 저장</button>
     </section>
 
     <!-- 기록 -->
@@ -373,7 +370,7 @@
 /* ===== 여기만 바꾸면 됩니다 =====
    Apps Script를 "웹 앱"으로 배포하고 나오는 URL을 아래에 붙여넣으세요.
    예: https://script.google.com/macros/s/AKfycb.../exec               */
-const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQHvhKWNbnJXb39dGd8fY5y08z9_d3EGQ64V3NeTJ_D6ILVmw/exec';
+const API_URL = 'PASTE_YOUR_APPS_SCRIPT_URL_HERE';
 /* ================================ */
 
 (function () {
@@ -417,8 +414,10 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
     return { ok: true };
   }
 
+  function apiGetPayload(action, payload) { return apiGet(action, { payload: JSON.stringify(payload || {}) }); }
+
   if (configured) {
-    apiGet('nextProductCode').then(() => { $('#connStatus').textContent = '시트 연결됨'; })
+    apiGet('getTodaySummary').then(() => { $('#connStatus').textContent = '시트 연결됨'; })
       .catch(() => { $('#connStatus').textContent = '시트 연결 확인 필요'; $('#connStatus').classList.add('bad'); });
   }
 
@@ -447,10 +446,12 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
       const spec = specLine(p);
       return '<div class="stub-card"><div class="name">' + escapeHtml(p.name) + '</div>' +
         (spec ? '<div class="spec">' + escapeHtml(spec) + '</div>' : '') +
-        '<div class="row">' + (p.category ? '<span class="cat">' + escapeHtml(p.category) + '</span>' : '') + stockBadge(p.stock || 0) + '</div></div>';
+        '<div class="row">' + (p.category ? '<span class="cat">' + escapeHtml(p.category) + '</span>' : '') + stockBadge(p.stock || 0) +
+        (p.wholesale ? '<span class="cat" style="color:var(--ink-soft);background:var(--surface-alt);">도매가 ' + won(p.wholesale) + '</span>' : '') +
+        '</div></div>';
     }
-    return '<div class="stub-card not-found"><div class="name">등록되지 않은 코드예요</div>' +
-      '<div class="spec">재고확인 탭에서 이 코드를 먼저 등록해주세요.</div></div>';
+    return '<div class="stub-card not-found"><div class="name">재고관리에 없는 코드예요</div>' +
+      '<div class="spec">새 품목은 재고관리(ItemManager) 프로그램에서 먼저 등록해주세요.</div></div>';
   }
 
   /* ============ 판매 (장바구니) ============ */
@@ -513,38 +514,33 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
     updateCartSum();
   }
 
-  async function onCancelItem(e) {
+  function onCancelItem(e) {
     const itemId = e.currentTarget.getAttribute('data-cancel-item');
-    try { await apiPost('cancelSaleItem', { itemId }); } catch (e2) {}
     cart = cart.filter(it => it.itemId !== itemId);
     renderCart();
-    toast('담긴 상품에서 뺐어요 (재고 복구됨)');
+    toast('담긴 상품에서 뺐어요');
   }
 
-  async function bumpCartQty(item, newQty) {
-    try {
-      await apiPost('updateSaleItemQty', { itemId: item.itemId, qty: newQty });
-      item.qty = newQty;
-      renderCart();
-    } catch (e) { toast('수량 변경 실패'); }
-  }
-  async function onQtyBtn(e) {
+  function onQtyBtn(e) {
     const id = e.currentTarget.getAttribute('data-id');
     const dir = e.currentTarget.getAttribute('data-qty');
     const it = cart.find(c => c.itemId === id);
     if (!it) return;
     const newQty = Math.max(1, it.qty + (dir === 'up' ? 1 : -1));
     if (newQty === it.qty) return;
-    await bumpCartQty(it, newQty);
+    it.qty = newQty;
+    renderCart();
   }
 
-  async function addCurrentToCart() {
+  /** 담기는 이제 화면(cart 배열)에만 쌓고, 네트워크 호출이 전혀 없음 — 실제 저장은 결제완료 때 한 번에 */
+  function addCurrentToCart() {
     const code = $('#saleCode').value.trim();
     if (!code) return toast('제품 코드를 입력해주세요');
-    if (!currentSaleProduct) return toast('등록된 제품 코드가 아니에요');
+    if (!currentSaleProduct) return toast('재고관리에 없는 코드예요');
     const existing = cart.find(it => it.code === code && it.kind !== 'tradein');
     if (existing) {
-      await bumpCartQty(existing, existing.qty + 1);
+      existing.qty += 1;
+      renderCart();
       toast('수량을 늘렸어요 (' + existing.name + ' ×' + existing.qty + ')');
       $('#saleCode').value = ''; $('#saleProductCard').innerHTML = ''; currentSaleProduct = null;
       return;
@@ -552,17 +548,14 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
     if (!bundleId) bundleId = newBundleId();
     const itemId = newItemId();
     const name = currentSaleProduct.name, spec = specLine(currentSaleProduct);
-    try {
-      await apiPost('saveSaleItem', { code, name, spec, qty: 1, staff: staffName(), bundleId, itemId });
-      cart.push({ itemId, code, name, spec, qty: 1, price: null, kind: 'sale' });
-      renderCart();
-      toast('담았어요 (' + name + ')');
-      $('#saleCode').value = ''; $('#saleProductCard').innerHTML = ''; currentSaleProduct = null;
-    } catch (e) { toast('담지 못했어요. 다시 시도해주세요'); }
+    cart.push({ itemId, code, name, spec, qty: 1, price: null, kind: 'sale' });
+    renderCart();
+    toast('담았어요 (' + name + ')');
+    $('#saleCode').value = ''; $('#saleProductCard').innerHTML = ''; currentSaleProduct = null;
   }
   $('#saleAddBtn').addEventListener('click', addCurrentToCart);
 
-  $('#manualAddBtn').addEventListener('click', async () => {
+  $('#manualAddBtn').addEventListener('click', () => {
     const rawName = $('#manualName').value.trim();
     const qty = Number($('#manualQty').value) || 1;
     const kind = $('#manualKind').value;
@@ -570,31 +563,31 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
     const name = kind === 'tradein' ? '[반품/매입] ' + rawName : rawName;
     if (!bundleId) bundleId = newBundleId();
     const itemId = newItemId();
-    try {
-      await apiPost('saveSaleItem', { code: '', name, spec: '', qty, staff: staffName(), bundleId, itemId });
-      cart.push({ itemId, code: '', name, spec: '', qty, price: null, kind });
-      renderCart();
-      toast('담았어요 (' + name + ')');
-      $('#manualName').value = ''; $('#manualQty').value = '1'; $('#manualKind').value = 'sale';
-    } catch (e) { toast('담지 못했어요. 다시 시도해주세요'); }
+    cart.push({ itemId, code: '', name, spec: '', qty, price: null, kind });
+    renderCart();
+    toast('담았어요 (' + name + ')');
+    $('#manualName').value = ''; $('#manualQty').value = '1'; $('#manualKind').value = 'sale';
   });
 
   $('#saleSubmit').addEventListener('click', async () => {
     if (!cart.length) return toast('담긴 상품이 없어요. 먼저 담아주세요');
     const items = cart.map(it => {
       const subtotal = (Number(it.price) || 0) * it.qty;
-      return { itemId: it.itemId, price: it.kind === 'tradein' ? -subtotal : subtotal };
+      return { itemId: it.itemId, code: it.code, name: it.name, spec: it.spec, qty: it.qty, price: it.kind === 'tradein' ? -subtotal : subtotal };
     });
     const btn = $('#saleSubmit'); btn.disabled = true; btn.textContent = '처리 중…';
     try {
-      await apiPost('finalizeSaleBundle', {
-        bundleId, items, payment: $('#salePayment').value,
+      const r = await apiGetPayload('finalizeSaleBundle', {
+        bundleId, items, payment: $('#salePayment').value, staff: staffName(),
         customer: $('#salePhone').value.trim(), service: $('#saleService').value.trim(), note: $('#saleNote').value.trim()
       });
+      if (!r || r.error || r.ok === false) throw new Error((r && r.error) || '저장 실패');
       toast('결제를 완료했어요 (' + cart.length + '개 상품)');
       cart = []; bundleId = null; renderCart();
       $('#salePhone').value = ''; $('#saleService').value = ''; $('#saleNote').value = '';
-    } catch (e) { toast('저장하지 못했어요. 다시 시도해주세요'); }
+    } catch (e) {
+      toast('저장하지 못했어요. 담긴 상품은 그대로 있으니 다시 눌러주세요');
+    }
     finally { btn.disabled = false; btn.textContent = '결제 완료'; }
   });
 
@@ -660,61 +653,56 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
     $all('[data-out-qty]').forEach(b => b.addEventListener('click', onOutQtyBtn));
   }
 
-  async function onOutCancel(e) {
+  function onOutCancel(e) {
     const itemId = e.currentTarget.getAttribute('data-out-cancel');
-    try { await apiPost('cancelOutboundItem', { itemId }); } catch (e2) {}
     outCart = outCart.filter(it => it.itemId !== itemId);
     renderOutCart();
-    toast('뺐어요 (재고 복구됨)');
+    toast('뺐어요');
   }
-  async function onOutQtyBtn(e) {
+  function onOutQtyBtn(e) {
     const id = e.currentTarget.getAttribute('data-id');
     const dir = e.currentTarget.getAttribute('data-out-qty');
     const it = outCart.find(c => c.itemId === id);
     if (!it) return;
     const newQty = Math.max(1, it.qty + (dir === 'up' ? 1 : -1));
     if (newQty === it.qty) return;
-    try { await apiPost('updateOutboundItemQty', { itemId: it.itemId, qty: newQty }); it.qty = newQty; renderOutCart(); }
-    catch (e2) { toast('변경 실패'); }
+    it.qty = newQty;
+    renderOutCart();
   }
 
-  async function addCurrentToOutCart() {
+  /** 담기는 이제 화면(outCart 배열)에만 쌓임 — 네트워크 호출 없음. 실제 저장은 입출고완료 때 한 번에 */
+  function addCurrentToOutCart() {
     const code = $('#outCode').value.trim();
     if (!code) return toast('제품 코드를 입력해주세요');
-    if (!currentOutProduct) return toast('등록된 제품 코드가 아니에요');
+    if (!currentOutProduct) return toast('재고관리에 없는 코드예요');
     const existing = outCart.find(it => it.code === code);
     if (existing) {
-      const newQty = existing.qty + 1;
-      try { await apiPost('updateOutboundItemQty', { itemId: existing.itemId, qty: newQty }); existing.qty = newQty; renderOutCart(); toast('수량을 늘렸어요'); } catch (e) {}
+      existing.qty += 1;
+      renderOutCart();
+      toast('수량을 늘렸어요');
       $('#outCode').value = ''; $('#outProductCard').innerHTML = ''; currentOutProduct = null;
       return;
     }
     if (!outBundleId) outBundleId = newBundleId();
     const itemId = newItemId();
     const name = currentOutProduct.name, spec = specLine(currentOutProduct);
-    try {
-      await apiPost('saveOutboundItem', { code, name, spec, qty: 1, direction: $('#outDirection').value, staff: staffName(), bundleId: outBundleId, itemId });
-      outCart.push({ itemId, code, name, spec, qty: 1 });
-      renderOutCart();
-      toast('담았어요 (' + name + ')');
-      $('#outCode').value = ''; $('#outProductCard').innerHTML = ''; currentOutProduct = null;
-    } catch (e) { toast('담지 못했어요. 다시 시도해주세요'); }
+    outCart.push({ itemId, code, name, spec, qty: 1, direction: $('#outDirection').value });
+    renderOutCart();
+    toast('담았어요 (' + name + ')');
+    $('#outCode').value = ''; $('#outProductCard').innerHTML = ''; currentOutProduct = null;
   }
   $('#outAddBtn').addEventListener('click', addCurrentToOutCart);
 
-  $('#outManualAddBtn').addEventListener('click', async () => {
+  $('#outManualAddBtn').addEventListener('click', () => {
     const name = $('#outManualName').value.trim();
     const qty = Number($('#outManualQty').value) || 1;
     if (!name) return toast('품명을 입력해주세요');
     if (!outBundleId) outBundleId = newBundleId();
     const itemId = newItemId();
-    try {
-      await apiPost('saveOutboundItem', { code: '', name, spec: '', qty, direction: $('#outDirection').value, staff: staffName(), bundleId: outBundleId, itemId });
-      outCart.push({ itemId, code: '', name, spec: '', qty });
-      renderOutCart();
-      toast('담았어요 (' + name + ')');
-      $('#outManualName').value = ''; $('#outManualQty').value = '1';
-    } catch (e) { toast('담지 못했어요. 다시 시도해주세요'); }
+    outCart.push({ itemId, code: '', name, spec: '', qty, direction: $('#outDirection').value });
+    renderOutCart();
+    toast('담았어요 (' + name + ')');
+    $('#outManualName').value = ''; $('#outManualQty').value = '1';
   });
 
   $('#outSubmit').addEventListener('click', async () => {
@@ -723,11 +711,15 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
     if (!dest) return toast('거래처를 입력해주세요');
     const btn = $('#outSubmit'); btn.disabled = true; btn.textContent = '처리 중…';
     try {
-      await apiPost('finalizeOutboundBundle', { bundleId: outBundleId, dest, note: $('#outNote').value.trim() });
+      const items = outCart.map(it => ({ itemId: it.itemId, code: it.code, name: it.name, spec: it.spec, qty: it.qty, direction: it.direction }));
+      const r = await apiGetPayload('finalizeOutboundBundle', { bundleId: outBundleId, dest, note: $('#outNote').value.trim(), staff: staffName(), items });
+      if (!r || r.error || r.ok === false) throw new Error((r && r.error) || '저장 실패');
       toast('처리 완료했어요 (' + outCart.length + '개 상품)');
       outCart = []; outBundleId = null; renderOutCart();
       $('#outDest').value = ''; $('#outNote').value = '';
-    } catch (e) { toast('저장하지 못했어요. 다시 시도해주세요'); }
+    } catch (e) {
+      toast('저장하지 못했어요. 담긴 상품은 그대로 있으니 다시 눌러주세요');
+    }
     finally { btn.disabled = false; btn.textContent = '입출고 완료'; }
   });
 
@@ -739,39 +731,57 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
     if (!q) { el.innerHTML = '<div class="empty">검색어를 입력하면 결과가 나와요</div>'; return; }
     el.innerHTML = '<div class="skeleton">불러오는 중…</div>';
     try {
-      const rows = await apiGet('searchInventory', { q });
+      const codeOnly = $('#invCodeOnly').checked ? '1' : '0';
+      const rows = await apiGet('searchInventory', { q, codeOnly });
       if (!rows || !rows.length) { el.innerHTML = '<div class="empty">검색 결과가 없어요</div>'; return; }
       el.innerHTML = rows.map(p => '<div class="record"><div class="badge">📦</div><div class="body">' +
         '<div class="stockline"><div class="title">' + escapeHtml(p.name) + '</div>' +
         '<span class="n ' + (p.stock > 0 ? 'has' : 'zero') + '">' + p.stock + '개</span></div>' +
-        '<div class="sub">' + escapeHtml(p.code) + (specLine(p) ? ' · ' + escapeHtml(specLine(p)) : '') + '</div></div></div>').join('');
+        '<div class="row" style="margin-top:3px;">' + (p.category ? '<span class="cat">' + escapeHtml(p.category) + '</span>' : '') + '</div>' +
+        '<div class="sub">' + escapeHtml(p.code) + (specLine(p) ? ' · ' + escapeHtml(specLine(p)) : '') +
+        (p.wholesale ? ' · 도매가 ' + won(p.wholesale) : '') + '</div></div></div>').join('');
     } catch (e) { el.innerHTML = '<div class="empty">불러오지 못했어요</div>'; }
   }
   $('#invSearch').addEventListener('input', () => {
     clearTimeout(invSearchTimer);
     invSearchTimer = setTimeout(runInventorySearch, 300);
   });
+  $('#invCodeOnly').addEventListener('change', () => { if ($('#invSearch').value.trim()) runInventorySearch(); });
 
-  $('#prodAuto').addEventListener('click', async () => {
-    try { const r = await apiGet('nextProductCode'); $('#prodCode').value = r.code; }
-    catch (e) { toast('코드 발급에 실패했어요'); }
+  /* ============ 입고 (기존 코드만) ============ */
+  let currentProdProduct = null, prodLookupTimer;
+  async function lookupProdProduct(code) {
+    const card = $('#prodProductCard');
+    if (!code) { card.innerHTML = ''; currentProdProduct = null; return; }
+    card.innerHTML = '<div class="skeleton">확인 중…</div>';
+    try {
+      const p = await apiGet('getProduct', { code });
+      currentProdProduct = (p && p.name) ? p : null;
+      card.innerHTML = productCardHtml(p);
+    } catch (e) { card.innerHTML = '<div class="stub-card not-found"><div class="name">확인하지 못했어요</div></div>'; }
+  }
+  $('#prodCode').addEventListener('input', (e) => {
+    clearTimeout(prodLookupTimer);
+    const v = e.target.value.trim();
+    prodLookupTimer = setTimeout(() => lookupProdProduct(v), 350);
   });
+  $('#prodScanBtn').addEventListener('click', () => openScanner('prodCode', lookupProdProduct));
 
   $('#prodSubmit').addEventListener('click', async () => {
-    const code = $('#prodCode').value.trim(), name = $('#prodName').value.trim();
-    if (!code || !name) return toast('제품 코드와 제품명을 입력해주세요');
+    const code = $('#prodCode').value.trim();
+    if (!code) return toast('제품 코드를 입력해주세요');
+    if (!currentProdProduct) return toast('재고관리에 없는 코드예요. 재고관리(ItemManager)에서 먼저 등록해주세요');
+    const stockAdd = Number($('#prodStockAdd').value) || 0;
+    if (!stockAdd) return toast('입고 수량을 입력해주세요');
     const btn = $('#prodSubmit'); btn.disabled = true; btn.textContent = '저장 중…';
     try {
-      const stockAdd = $('#prodStockAdd').value.trim();
-      await apiPost('addProduct', {
-        code, name, loft: $('#prodLoft').value.trim(), flex: $('#prodFlex').value.trim(), color: $('#prodColor').value.trim(),
-        category: $('#prodCategory').value, stockAdd: stockAdd || 0
-      });
-      toast('제품을 저장했어요');
-      $('#prodCode').value = ''; $('#prodName').value = ''; $('#prodLoft').value = ''; $('#prodFlex').value = ''; $('#prodColor').value = ''; $('#prodStockAdd').value = '';
+      const r = await apiGetPayload('addProduct', { code, stockAdd, staff: staffName() });
+      if (!r || r.error || r.ok === false) throw new Error((r && r.error) || '저장 실패');
+      toast('입고했어요 (' + r.name + ' · 재고 ' + r.stock + '개)');
+      $('#prodCode').value = ''; $('#prodProductCard').innerHTML = ''; $('#prodStockAdd').value = ''; currentProdProduct = null;
       if ($('#invSearch').value.trim()) runInventorySearch();
-    } catch (e) { toast('저장하지 못했어요. 다시 시도해주세요'); }
-    finally { btn.disabled = false; btn.textContent = '제품 저장'; }
+    } catch (e) { toast(e.message || '저장하지 못했어요. 다시 시도해주세요'); }
+    finally { btn.disabled = false; btn.textContent = '입고 저장'; }
   });
 
   /* ============ 기록 ============ */
