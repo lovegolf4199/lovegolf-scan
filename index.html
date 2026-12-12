@@ -134,6 +134,9 @@
   .detail-save { width: 100%; background: var(--brand); color: var(--brand-ink); font-weight: 700; padding: 13px; border-radius: 12px; margin-top: 6px; }
   .cam-box { width: 100%; max-width: 380px; }
   #camReader { border-radius: 14px; overflow: hidden; background: #000; }
+  .cam-hint { color: #fff; font-size: 12.5px; text-align: center; margin-top: 10px; line-height: 1.5; opacity: .9; }
+  .cam-zoom { display: none; align-items: center; gap: 10px; margin-top: 10px; color: #fff; font-size: 12.5px; font-weight: 600; }
+  .cam-zoom input[type=range] { flex: 1; }
   .cam-close { margin-top: 12px; width: 100%; background: var(--surface); color: var(--ink); font-weight: 700; padding: 11px; border-radius: 12px; max-width: 380px; }
 
   .setup-banner { background: var(--danger-bg); color: var(--danger); font-size: 12.5px; font-weight: 600; padding: 10px 14px; border-radius: 10px; margin: 12px 16px 0; line-height: 1.5; }
@@ -357,6 +360,8 @@
   <div class="modal-veil" id="camVeil">
     <div class="cam-box">
       <div id="camReader"></div>
+      <div class="cam-zoom" id="camZoomWrap"><span>확대</span><input type="range" id="camZoom" min="1" max="1" step="0.1" value="1"></div>
+      <div class="cam-hint">바코드를 화면 가운데에 두고 15~20cm 떨어져 비춰주세요.<br>흐리면 화면을 한 번 탭하세요.</div>
       <button class="cam-close" id="camClose">닫기</button>
     </div>
   </div>
@@ -1211,12 +1216,34 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
       // 켜진 뒤에도 한 번 더 연속 자동초점 요청 (일부 기기는 지원 안 함 — 무시)
       try { await html5QrCode.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] }); }
       catch (focusErr) { /* 기본 초점으로 진행 */ }
+      setupZoom();
     } catch (e) {
       toast('카메라를 열 수 없어요. 코드를 직접 입력해주세요');
       closeCam();
     }
   }
+  // 확대(줌) 슬라이더 — 기기가 지원할 때만 표시
+  function setupZoom() {
+    const wrap = $('#camZoomWrap'), slider = $('#camZoom');
+    wrap.style.display = 'none';
+    try {
+      const z = html5QrCode.getRunningTrackCameraCapabilities().zoomFeature();
+      if (!z || !z.isSupported()) return;
+      slider.min = z.min(); slider.max = z.max(); slider.step = z.step() || 0.1;
+      slider.value = z.value() || z.min();
+      slider.oninput = () => { try { z.apply(parseFloat(slider.value)); } catch (e) {} };
+      wrap.style.display = 'flex';
+    } catch (e) { /* 줌 미지원 기기는 슬라이더 숨김 */ }
+  }
+  // 화면 탭 → 초점 다시 잡기 (지원 기기만 동작, 미지원이면 아무 일도 없음)
+  async function refocus() {
+    if (!html5QrCode) return;
+    try { await html5QrCode.applyVideoConstraints({ advanced: [{ focusMode: 'single-shot' }] }); } catch (e) {}
+    try { await html5QrCode.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
+  }
+  $('#camReader').addEventListener('click', refocus);
   function closeCam() {
+    $('#camZoomWrap').style.display = 'none';
     $('#camVeil').classList.remove('show');
     if (html5QrCode) { html5QrCode.stop().then(() => html5QrCode.clear()).catch(() => {}); html5QrCode = null; }
   }
