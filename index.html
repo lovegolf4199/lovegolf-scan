@@ -1217,6 +1217,9 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
     throw lastErr;
   }
 
+  function withTimeout(p, ms) {
+    return Promise.race([Promise.resolve(p), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+  }
   let camBackList = [], camDeviceIdx = -1, camDevCount = 0;
   async function startCam(deviceId) {
     const seq = ++camRunSeq;
@@ -1230,7 +1233,7 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
       camTrack = stream.getVideoTracks()[0] || null;
       const v = document.createElement('video');
       v.setAttribute('playsinline', ''); v.setAttribute('autoplay', ''); v.muted = true;
-      v.style.cssText = 'width:100%;display:block;background:#000;';
+      v.style.cssText = 'width:100%;max-height:56vh;object-fit:contain;display:block;background:#000;';
       v.srcObject = stream;
       const box = $('#camReader');
       box.innerHTML = '';
@@ -1240,12 +1243,13 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
       box.style.position = 'relative';
       box.appendChild(guide);
       camVideo = v;
-      try { await v.play(); } catch (e) {}
-      // 켜진 뒤에도 연속 자동초점 요청 (지원 안 하는 기기는 무시)
-      try { await camTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
-      setupZoom();
-      await setupCamList();
+      try { await withTimeout(v.play(), 2000); } catch (e) {}
+      // 화면 정보·버튼은 먼저 표시 (아래 초점 요청이 늦어져도 영향 없도록)
+      try { await withTimeout(setupCamList(), 1500); } catch (e) {}
       showCamInfo();
+      setupZoom();
+      // 연속 자동초점 요청 — 기다리지 않고 보냄 (일부 렌즈는 응답이 없거나 늦을 수 있음)
+      try { camTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}); } catch (e) {}
       scanLoop(seq, det);
     } catch (e) {
       toast('카메라를 열 수 없어요. 코드를 직접 입력해주세요');
@@ -1334,8 +1338,8 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
   // 화면 탭 → 초점 다시 잡기 (지원 기기만 동작, 미지원이면 아무 일도 없음)
   async function refocus() {
     if (!camTrack) return;
-    try { await camTrack.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] }); } catch (e) {}
-    try { await camTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
+    try { await withTimeout(camTrack.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] }), 1500); } catch (e) {}
+    try { camTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {}); } catch (e) {}
   }
   $('#camReader').addEventListener('click', refocus);
 
