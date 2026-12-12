@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="러브골프 일계표" />
 <meta name="theme-color" content="#1B4332" />
 <title>러브골프 일계표</title>
-<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/barcode-detector@3.0.8/dist/iife/ponyfill.js"></script>
 <style>
   :root {
     --bg: #F2F4EE; --surface: #FFFFFF; --surface-alt: #E7ECE1;
@@ -1145,7 +1145,14 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
   $('#detailVeil').addEventListener('click', (e) => { if (e.target.id === 'detailVeil') closeDetail(); });
 
   /* ============ 카메라 스캔 ============ */
-  let html5QrCode = null, scanTargetInput = null, scanTargetLookup = null, scanAfterLookup = null;
+  /* 휴대폰 카메라로 박스 바코드까지 읽기 위한 스캐너.
+     - 안드로이드 크롬: 휴대폰 내장 바코드 인식 기능 사용
+     - 그 외(아이폰 등): ZXing(WebAssembly) 엔진 사용 — 흐리거나 작은 바코드에 더 강함 */
+  let scanTargetInput = null, scanTargetLookup = null, scanAfterLookup = null;
+  let camStream = null, camVideo = null, camTrack = null, camLoop = 0, camBusy = false, camRunSeq = 0;
+  let camDetector = null, camNative = false, camCanvas = null;
+  const CAM_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code'];
+
   function openScanner(targetInputId, lookupFn, afterLookup) {
     scanTargetInput = $('#' + targetInputId);
     scanTargetLookup = lookupFn;
@@ -1163,89 +1170,129 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
       });
     }
   }
-  function makeScanner() {
-    return new Html5Qrcode('camReader', {
-      formatsToSupport: [
-        Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.EAN_13,
-        Html5QrcodeSupportedFormats.EAN_8, Html5QrcodeSupportedFormats.UPC_A,
-        Html5QrcodeSupportedFormats.UPC_E, Html5QrcodeSupportedFormats.QR_CODE
-      ],
-      // 휴대폰에 내장된 바코드 인식 기능을 쓸 수 있으면 사용 (없으면 자동으로 기존 방식)
-      experimentalFeatures: { useBarCodeDetectorIfSupported: true }
-    });
-  }
-  // 바코드 모양(가로로 넓게) 인식 영역 — 멀리서도 읽히도록 화면 폭의 90%까지 사용
-  function scanBox(vw, vh) {
-    const w = Math.floor(vw * 0.9);
-    const h = Math.floor(Math.min(vh * 0.85, w * 0.5));
-    return { width: Math.max(w, 50), height: Math.max(h, 50) };
-  }
-  async function startCam() {
-    const onFail = () => {};
-    try {
-      // 1차: 고해상도 + 후면 카메라 + 연속 자동초점
-      html5QrCode = makeScanner();
+
+  async function getDetector() {
+    if (camDetector) return camDetector;
+    if ('BarcodeDetector' in window) {
       try {
-        await html5QrCode.start(
-          { facingMode: 'environment' },
-          {
-            fps: 10,
-            qrbox: scanBox,
-            videoConstraints: {
-              facingMode: 'environment',
-              width: { ideal: 1920 },
-              height: { ideal: 1080 },
-              advanced: [{ focusMode: 'continuous' }]
-            }
-          },
-          onScanSuccess,
-          onFail
-        );
-      } catch (hiErr) {
-        // 2차: 기기가 고해상도 조건을 거부하면 기본 조건으로 다시 시도
-        try { await html5QrCode.stop(); } catch (x) {}
-        try { html5QrCode.clear(); } catch (x) {}
-        html5QrCode = makeScanner();
-        await html5QrCode.start(
-          { facingMode: 'environment' },
-          { fps: 10, qrbox: scanBox },
-          onScanSuccess,
-          onFail
-        );
-      }
-      // 켜진 뒤에도 한 번 더 연속 자동초점 요청 (일부 기기는 지원 안 함 — 무시)
-      try { await html5QrCode.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] }); }
-      catch (focusErr) { /* 기본 초점으로 진행 */ }
+        const sup = await window.BarcodeDetector.getSupportedFormats();
+        const f = CAM_FORMATS.filter(x => sup.indexOf(x) >= 0);
+        if (f.indexOf('ean_13') >= 0 && f.indexOf('code_128') >= 0) {
+          camDetector = new window.BarcodeDetector({ formats: f });
+          camNative = true;
+          return camDetector;
+        }
+      } catch (e) { /* 내장 기능을 못 쓰면 아래 ZXing 엔진 사용 */ }
+    }
+    if (typeof BarcodeDetectionAPI === 'undefined') throw new Error('engine-not-loaded');
+    camDetector = new BarcodeDetectionAPI.BarcodeDetector({ formats: CAM_FORMATS });
+    camNative = false;
+    return camDetector;
+  }
+  // 앱을 열어둔 동안 미리 ZXing 엔진을 받아두면 첫 스캔이 빨라짐
+  setTimeout(() => { try { BarcodeDetectionAPI.prepareZXingModule({ fireImmediately: true }); } catch (e) {} }, 2500);
+
+  async function openStream() {
+    const tries = [
+      { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] }, audio: false },
+      { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
+      { video: { facingMode: 'environment' }, audio: false },
+      { video: true, audio: false }
+    ];
+    let lastErr = null;
+    for (const c of tries) {
+      try { return await navigator.mediaDevices.getUserMedia(c); } catch (e) { lastErr = e; }
+    }
+    throw lastErr;
+  }
+
+  async function startCam() {
+    const seq = ++camRunSeq;
+    try {
+      const det = await getDetector();
+      const stream = await openStream();
+      if (seq !== camRunSeq) { stream.getTracks().forEach(t => t.stop()); return; }   // 그 사이 닫힘
+      camStream = stream;
+      camTrack = stream.getVideoTracks()[0] || null;
+      const v = document.createElement('video');
+      v.setAttribute('playsinline', ''); v.setAttribute('autoplay', ''); v.muted = true;
+      v.style.cssText = 'width:100%;display:block;background:#000;';
+      v.srcObject = stream;
+      const box = $('#camReader');
+      box.innerHTML = '';
+      box.appendChild(v);
+      const guide = document.createElement('div');
+      guide.style.cssText = 'position:absolute;left:6%;right:6%;top:50%;height:0;border-top:2px solid rgba(255,80,80,.85);pointer-events:none;';
+      box.style.position = 'relative';
+      box.appendChild(guide);
+      camVideo = v;
+      try { await v.play(); } catch (e) {}
+      // 켜진 뒤에도 연속 자동초점 요청 (지원 안 하는 기기는 무시)
+      try { await camTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
       setupZoom();
+      scanLoop(seq, det);
     } catch (e) {
       toast('카메라를 열 수 없어요. 코드를 직접 입력해주세요');
       closeCam();
     }
   }
+
+  function scanLoop(seq, det) {
+    if (seq !== camRunSeq) return;
+    const next = () => { camLoop = setTimeout(() => scanLoop(seq, det), 90); };
+    const v = camVideo;
+    if (!v || v.readyState < 2 || !v.videoWidth || camBusy) { next(); return; }
+    camBusy = true;
+    let src = v;
+    if (!camNative) {
+      // ZXing 엔진은 프레임을 캔버스에 옮겨서 읽음 (너무 크면 1280폭으로 줄임)
+      const scale = Math.min(1, 1280 / v.videoWidth);
+      const w = Math.round(v.videoWidth * scale), h = Math.round(v.videoHeight * scale);
+      if (!camCanvas) camCanvas = document.createElement('canvas');
+      if (camCanvas.width !== w) camCanvas.width = w;
+      if (camCanvas.height !== h) camCanvas.height = h;
+      camCanvas.getContext('2d', { willReadFrequently: true }).drawImage(v, 0, 0, w, h);
+      src = camCanvas;
+    }
+    det.detect(src).then(codes => {
+      camBusy = false;
+      if (seq !== camRunSeq) return;
+      if (codes && codes.length && codes[0].rawValue) { onScanSuccess(String(codes[0].rawValue).trim()); return; }
+      next();
+    }).catch(() => { camBusy = false; next(); });
+  }
+
   // 확대(줌) 슬라이더 — 기기가 지원할 때만 표시
   function setupZoom() {
     const wrap = $('#camZoomWrap'), slider = $('#camZoom');
     wrap.style.display = 'none';
     try {
-      const z = html5QrCode.getRunningTrackCameraCapabilities().zoomFeature();
-      if (!z || !z.isSupported()) return;
-      slider.min = z.min(); slider.max = z.max(); slider.step = z.step() || 0.1;
-      slider.value = z.value() || z.min();
-      slider.oninput = () => { try { z.apply(parseFloat(slider.value)); } catch (e) {} };
+      const cap = camTrack && camTrack.getCapabilities ? camTrack.getCapabilities() : null;
+      if (!cap || !cap.zoom || !(cap.zoom.max > cap.zoom.min)) return;
+      slider.min = cap.zoom.min; slider.max = cap.zoom.max; slider.step = cap.zoom.step || 0.1;
+      const cur = camTrack.getSettings && camTrack.getSettings().zoom;
+      slider.value = cur || cap.zoom.min;
+      slider.oninput = () => { try { camTrack.applyConstraints({ advanced: [{ zoom: parseFloat(slider.value) }] }); } catch (e) {} };
       wrap.style.display = 'flex';
     } catch (e) { /* 줌 미지원 기기는 슬라이더 숨김 */ }
   }
   // 화면 탭 → 초점 다시 잡기 (지원 기기만 동작, 미지원이면 아무 일도 없음)
   async function refocus() {
-    if (!html5QrCode) return;
-    try { await html5QrCode.applyVideoConstraints({ advanced: [{ focusMode: 'single-shot' }] }); } catch (e) {}
-    try { await html5QrCode.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
+    if (!camTrack) return;
+    try { await camTrack.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] }); } catch (e) {}
+    try { await camTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (e) {}
   }
   $('#camReader').addEventListener('click', refocus);
+
   function closeCam() {
+    camRunSeq++;
+    clearTimeout(camLoop);
     $('#camZoomWrap').style.display = 'none';
     $('#camVeil').classList.remove('show');
-    if (html5QrCode) { html5QrCode.stop().then(() => html5QrCode.clear()).catch(() => {}); html5QrCode = null; }
+    try { if (camStream) camStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+    try { if (camVideo) { camVideo.pause(); camVideo.srcObject = null; } } catch (e) {}
+    camStream = null; camTrack = null; camVideo = null; camBusy = false;
+    $('#camReader').innerHTML = '';
   }
   $('#camClose').addEventListener('click', closeCam);
   $('#saleScanBtn').addEventListener('click', () => openScanner('saleCode', lookupSaleProduct, addCurrentToCart));
