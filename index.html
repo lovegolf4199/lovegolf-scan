@@ -1158,23 +1158,59 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
       });
     }
   }
+  function makeScanner() {
+    return new Html5Qrcode('camReader', {
+      formatsToSupport: [
+        Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.EAN_13,
+        Html5QrcodeSupportedFormats.EAN_8, Html5QrcodeSupportedFormats.UPC_A,
+        Html5QrcodeSupportedFormats.UPC_E, Html5QrcodeSupportedFormats.QR_CODE
+      ],
+      // 휴대폰에 내장된 바코드 인식 기능을 쓸 수 있으면 사용 (없으면 자동으로 기존 방식)
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true }
+    });
+  }
+  // 바코드 모양(가로로 넓게) 인식 영역 — 멀리서도 읽히도록 화면 폭의 90%까지 사용
+  function scanBox(vw, vh) {
+    const w = Math.floor(vw * 0.9);
+    const h = Math.floor(Math.min(vh * 0.85, w * 0.5));
+    return { width: Math.max(w, 50), height: Math.max(h, 50) };
+  }
   async function startCam() {
+    const onFail = () => {};
     try {
-      html5QrCode = new Html5Qrcode('camReader', {
-        formatsToSupport: [
-          Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.EAN_13,
-          Html5QrcodeSupportedFormats.EAN_8, Html5QrcodeSupportedFormats.UPC_A,
-          Html5QrcodeSupportedFormats.UPC_E, Html5QrcodeSupportedFormats.QR_CODE
-        ]
-      });
-      await html5QrCode.start(
-        { facingMode: 'environment' },
-        { fps: 10, qrbox: { width: 240, height: 150 } },
-        onScanSuccess,
-        () => {}
-      );
+      // 1차: 고해상도 + 후면 카메라 + 연속 자동초점
+      html5QrCode = makeScanner();
+      try {
+        await html5QrCode.start(
+          { facingMode: 'environment' },
+          {
+            fps: 10,
+            qrbox: scanBox,
+            videoConstraints: {
+              facingMode: 'environment',
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+              advanced: [{ focusMode: 'continuous' }]
+            }
+          },
+          onScanSuccess,
+          onFail
+        );
+      } catch (hiErr) {
+        // 2차: 기기가 고해상도 조건을 거부하면 기본 조건으로 다시 시도
+        try { await html5QrCode.stop(); } catch (x) {}
+        try { html5QrCode.clear(); } catch (x) {}
+        html5QrCode = makeScanner();
+        await html5QrCode.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: scanBox },
+          onScanSuccess,
+          onFail
+        );
+      }
+      // 켜진 뒤에도 한 번 더 연속 자동초점 요청 (일부 기기는 지원 안 함 — 무시)
       try { await html5QrCode.applyVideoConstraints({ advanced: [{ focusMode: 'continuous' }] }); }
-      catch (focusErr) { /* 일부 기기는 지원 안 함 — 무시하고 기본 초점으로 진행 */ }
+      catch (focusErr) { /* 기본 초점으로 진행 */ }
     } catch (e) {
       toast('카메라를 열 수 없어요. 코드를 직접 입력해주세요');
       closeCam();
