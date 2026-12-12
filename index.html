@@ -365,7 +365,7 @@
       <div class="cam-zoom" id="camZoomWrap"><span>확대</span><input type="range" id="camZoom" min="1" max="1" step="0.1" value="1"></div>
       <button class="cam-switch" id="camSwitch" style="display:none;">🔄 카메라 바꾸기</button>
       <div class="cam-info" id="camInfo"></div>
-      <div class="cam-hint">바코드를 화면 가운데에 두고 15~20cm 떨어져 비춰주세요.<br>흐리면 화면을 한 번 탭하세요.</div>
+      <div class="cam-hint">바코드를 화면 가운데에 두고 15~20cm 떨어져 비춰주세요.<br>흐리면 화면을 한 번 탭하거나,<br>아래 '카메라 바꾸기'를 눌러보세요.</div>
       <button class="cam-close" id="camClose">닫기</button>
     </div>
   </div>
@@ -1223,7 +1223,7 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
   let camBackList = [], camDeviceIdx = -1, camDevCount = 0;
   async function startCam(deviceId) {
     const seq = ++camRunSeq;
-    clearTimeout(camLoop); camBusy = false;
+    clearTimeout(camLoop); camBusy = false; camLastPick = '';
     try {
       if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
       const det = await getDetector();
@@ -1296,6 +1296,25 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
     startCam(id);
   });
 
+  // 한 화면에 바코드가 여러 개일 때(예: 정품인증 바코드 + 상품 바코드), 화면 가운데(빨간 선)에 가장 가까운 것을 선택
+  let camLastPick = '';
+  function pickCenterCode(codes, fw, fh) {
+    if (!codes || !codes.length) return '';
+    let best = null, bestD = Infinity;
+    const cx = fw / 2, cy = fh / 2;
+    for (const c of codes) {
+      if (!c.rawValue) continue;
+      let d = 0;
+      const bb = c.boundingBox;
+      if (bb && bb.width !== undefined) {
+        const mx = bb.x + bb.width / 2, my = bb.y + bb.height / 2;
+        d = Math.hypot((mx - cx) / fw, (my - cy) / fh);
+      }
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    return best ? String(best.rawValue).trim() : '';
+  }
+
   function scanLoop(seq, det) {
     if (seq !== camRunSeq) return;
     const next = () => { camLoop = setTimeout(() => scanLoop(seq, det), 90); };
@@ -1313,10 +1332,16 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
       camCanvas.getContext('2d', { willReadFrequently: true }).drawImage(v, 0, 0, w, h);
       src = camCanvas;
     }
+    const fw = camNative ? v.videoWidth : camCanvas.width, fh = camNative ? v.videoHeight : camCanvas.height;
     det.detect(src).then(codes => {
       camBusy = false;
       if (seq !== camRunSeq) return;
-      if (codes && codes.length && codes[0].rawValue) { onScanSuccess(String(codes[0].rawValue).trim()); return; }
+      const pick = pickCenterCode(codes, fw, fh);
+      if (pick) {
+        // 같은 코드가 연속 2번 잡혀야 확정 (조준이 옮겨가는 중 엉뚱한 바코드가 읽히는 것 방지)
+        if (pick === camLastPick) { camLastPick = ''; onScanSuccess(pick); return; }
+        camLastPick = pick;
+      } else { camLastPick = ''; }
       next();
     }).catch(() => { camBusy = false; next(); });
   }
@@ -1352,7 +1377,7 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
     $('#camVeil').classList.remove('show');
     try { if (camStream) camStream.getTracks().forEach(t => t.stop()); } catch (e) {}
     try { if (camVideo) { camVideo.pause(); camVideo.srcObject = null; } } catch (e) {}
-    camStream = null; camTrack = null; camVideo = null; camBusy = false;
+    camStream = null; camTrack = null; camVideo = null; camBusy = false; camLastPick = '';
     $('#camReader').innerHTML = '';
   }
   $('#camClose').addEventListener('click', closeCam);
