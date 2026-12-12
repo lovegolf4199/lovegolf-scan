@@ -1217,7 +1217,7 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
     throw lastErr;
   }
 
-  let camBackList = [], camDeviceIdx = -1;
+  let camBackList = [], camDeviceIdx = -1, camDevCount = 0;
   async function startCam(deviceId) {
     const seq = ++camRunSeq;
     clearTimeout(camLoop); camBusy = false;
@@ -1260,7 +1260,8 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
     try {
       const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
       const back = devs.filter(d => !/front|user|전면/i.test(d.label || ''));
-      camBackList = back.length ? back : devs;
+      camBackList = back.length > 1 ? back : devs;   // 걸러서 1개 이하면 전체 목록을 사용
+      camDevCount = devs.length;
       const curId = camTrack && camTrack.getSettings ? camTrack.getSettings().deviceId : null;
       camDeviceIdx = Math.max(0, camBackList.findIndex(d => d.deviceId === curId));
       if (camBackList.length > 1) btn.style.display = 'block';
@@ -1277,7 +1278,8 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
         (st.width && st.height) ? (st.width + '×' + st.height) : '',
         camNative ? '내장인식' : 'ZXing',
         '초점:' + (cap.focusMode ? cap.focusMode.join('/') : '조절불가') + (st.focusMode ? '(현재 ' + st.focusMode + ')' : ''),
-        cap.zoom ? '줌 ' + cap.zoom.min + '~' + cap.zoom.max : ''
+        cap.zoom ? '줌 ' + cap.zoom.min + '~' + cap.zoom.max : '',
+        '카메라 ' + camDevCount + '개'
       ].filter(Boolean);
       el.textContent = parts.join(' · ');
     } catch (e) { el.textContent = ''; }
