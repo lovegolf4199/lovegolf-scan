@@ -1162,7 +1162,9 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
     scanTargetLookup = lookupFn;
     scanAfterLookup = afterLookup || null;
     $('#camVeil').classList.add('show');
-    startCam();
+    let saved = null;
+    try { saved = localStorage.getItem('lg_cam_id'); } catch (e) {}
+    startCam(saved || undefined);
   }
   function onScanSuccess(decodedText) {
     closeCam();
@@ -1283,7 +1285,9 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbyhEEJ5L8rFGi-UxctdVAQH
   $('#camSwitch').addEventListener('click', () => {
     if (camBackList.length < 2) return;
     camDeviceIdx = (camDeviceIdx + 1) % camBackList.length;
-    startCam(camBackList[camDeviceIdx].deviceId);
+    const id = camBackList[camDeviceIdx].deviceId;
+    try { localStorage.setItem('lg_cam_id', id); } catch (e) {}   // 이 폰에서 고른 카메라를 기억
+    startCam(id);
   });
 
   function scanLoop(seq, det) {
